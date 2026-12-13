@@ -10,7 +10,7 @@
 
   <ItemGroup>
     <PackageReference Include="Conveyo" Version="0.1.0-preview.*" />
-    <PackageReference Include="protobuf-net" Version="3.4.40" />
+    <PackageReference Include="protobuf-net" Version="3.4.51" />
   </ItemGroup>
 
 </Project>

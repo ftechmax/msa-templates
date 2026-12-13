@@ -39,18 +39,22 @@ public class ExampleServiceTest
         var command = _fixture.Create<CreateExampleCommand>();
 
         var capturedDocument = default(ExampleDocument);
-        A.CallTo(() => _documentRepository.UpsertAsync(A<ExampleDocument>._)).Invokes((ExampleDocument arg1) =>
-        {
-            capturedDocument = arg1;
-        });
+        A.CallTo(() => _documentRepository.InsertIfAbsentAsync(A<ExampleDocument>._))
+            .Invokes((ExampleDocument arg1) =>
+            {
+                capturedDocument = arg1;
+            })
+            .Returns(default(ExampleDocument));
 
         // Arrange
         var result = await _subjectUnderTest.HandleAsync(command);
 
         // Assert
-        A.CallTo(() => _documentRepository.UpsertAsync(A<ExampleDocument>._)).MustHaveHappenedOnceExactly();
+        A.CallTo(() => _documentRepository.InsertIfAbsentAsync(A<ExampleDocument>._)).MustHaveHappenedOnceExactly();
+        A.CallTo(() => _documentRepository.UpsertAsync(A<ExampleDocument>._)).MustNotHaveHappened();
 
         capturedDocument.ShouldNotBeNull();
+        capturedDocument.Id.ShouldBe(command.CorrelationId);
 
         result.ShouldSatisfyAllConditions(
             i => i.ShouldNotBeNull(),
@@ -62,6 +66,30 @@ public class ExampleServiceTest
                 j => j.ExampleValueObject.ShouldSatisfyAllConditions(
                     k => k.Code.ShouldBe(capturedDocument.ExampleValueObject.Code),
                     k => k.Value.ShouldBe(capturedDocument.ExampleValueObject.Value))));
+    }
+
+    [Test]
+    public async Task HandleAsync_CreateExampleCommand_When_Redelivered_Returns_Stored_Document()
+    {
+        // Arrange
+        var original = _fixture.Create<CreateExampleCommand>();
+        var stored = new ExampleDocument(original);
+        var redelivered = _fixture.Create<CreateExampleCommand>() with { CorrelationId = original.CorrelationId };
+
+        A.CallTo(() => _documentRepository.InsertIfAbsentAsync(A<ExampleDocument>._)).Returns(stored);
+
+        // Act
+        var result = await _subjectUnderTest.HandleAsync(redelivered);
+
+        // Assert
+        A.CallTo(() => _documentRepository.InsertIfAbsentAsync(
+            A<ExampleDocument>.That.Matches(i => i.Id == original.CorrelationId))).MustHaveHappenedOnceExactly();
+        A.CallTo(() => _documentRepository.UpsertAsync(A<ExampleDocument>._)).MustNotHaveHappened();
+
+        result.ShouldSatisfyAllConditions(
+            i => i.Id.ShouldBe(stored.Id),
+            i => i.Name.ShouldBe(stored.Name),
+            i => i.Description.ShouldBe(stored.Description));
     }
 
     [Test]

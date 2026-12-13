@@ -14,4 +14,8 @@ public interface IDocumentRepository
     Task<DocumentBase?> GetByIdAndTypeAsync(Guid id, Type documentType);
 
     Task UpsertAsync(ExampleDocument document);
+
+    /// <summary>Inserts the document unless its id exists and refreshes its projection either way.</summary>
+    /// <returns>The stored document if one already existed; otherwise null.</returns>
+    Task<ExampleDocument?> InsertIfAbsentAsync(ExampleDocument document);
 }

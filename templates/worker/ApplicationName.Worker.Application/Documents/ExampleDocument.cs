@@ -18,11 +18,13 @@ public sealed class ExampleDocument : DocumentBase, IExample
         : this()
     {
 		Guard.Argument(command).NotNull();
+		Guard.Argument(command.CorrelationId).NotDefault();
 		Guard.Argument(command.Name).NotNull().NotWhiteSpace();
 		Guard.Argument(command.Description).NotNull().NotWhiteSpace();
 		Guard.Argument(command.ExampleValueObject).NotNull();
 
-        Id = Guid.NewGuid();
+        // Stable across redeliveries, so a retried create resolves to the same document.
+        Id = command.CorrelationId;
         Created = Updated = DateTime.UtcNow;
         Name = command.Name;
         Description = command.Description;

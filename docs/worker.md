@@ -14,11 +14,11 @@ The worker owns the domain work:
 
 ## Operational notes
 
-- Handlers must be idempotent because RabbitMQ can redeliver a message after a worker restart or acknowledgement timeout.
+- Handlers must be idempotent because RabbitMQ can redeliver a message after a worker restart or acknowledgement timeout. Creates use the command's `CorrelationId` as the document ID and insert only if it is absent, so a retry restores the projection and republishes the event without creating a second document. Send a new `CorrelationId` for each distinct create.
 - OpenTelemetry exports traces, metrics, and logs, so you can answer "what happened to message X?" from a single trace ID.
 - A failed message is retried three times, after 1, 2, and 4 seconds. When the retries run out, Conveyo publishes a `Fault` and moves the message to a `{queue}_error` queue. `MaxRetries` in `Program.cs` sets the count for the whole bus; the delays are fixed. While a message waits for a retry, other deliveries on that bus wait too, unless you raise `ConsumerDispatchConcurrency`, which gives up delivery ordering.
 - A command for a document that doesn't exist is not retried. The application service throws `DocumentNotFoundException`, a `MessageNotConsumedException`, and Conveyo moves the message to a `{queue}_skipped` queue without publishing a `Fault`.
-- Background jobs belong here too. The template shows a hosted service for cache invalidation.
+- Background jobs belong here too. The template shows a hosted service for cache invalidation. It rebuilds every projection from PostgreSQL at startup and whenever the Valkey connection is restored, retrying until the rebuild succeeds, then clears the API's cached DTOs.
 - Kestrel listens on port 8080 only to answer probes. `/healthz` is the liveness probe and runs no dependency checks, so a database or bus outage never restarts the pod. `/readyz` is the readiness probe and runs every check tagged `ready`: `database-initialization` and a `database` connection test.
 - `DatabaseInitializerService` creates the schema in the background, retrying for two minutes while PostgreSQL is unavailable, so a database that is still starting costs a wait rather than a pod restart.
 

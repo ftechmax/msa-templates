@@ -53,17 +53,14 @@ public static class Program
 
     private static void ConfigureServices(IServiceCollection services, ConfigurationManager configuration)
     {
-        // Server-Sent Events
         services.AddServerSentEvents();
 
-        // Mapster
         services.AddMapster();
         TypeAdapterConfig.GlobalSettings.Scan(Assembly.GetExecutingAssembly());
 
-        // Conveyo + RabbitMQ
         services.AddConveyo(bus =>
         {
-            // Message type URNs, must match the worker mappings
+            // Shared message URNs must match the worker mappings.
             bus.Map<CreateExampleCommand>("applicationname:CreateExampleCommand.v1");
             bus.Map<UpdateExampleCommand>("applicationname:UpdateExampleCommand.v1");
             bus.Map<ExampleCreatedEvent>("applicationname:ExampleCreatedEvent.v1");
@@ -92,7 +89,6 @@ public static class Program
             });
         });
 
-        // Valkey
         var redisConfiguration = ConfigurationOptions.Parse(configuration["valkey:connection-string"]!, true);
         redisConfiguration.AbortOnConnectFail = false;
         redisConfiguration.ConnectRetry = 5;
@@ -109,7 +105,6 @@ public static class Program
             options.ConnectionMultiplexerFactory = () => Task.FromResult<IConnectionMultiplexer>(multiplexer);
         });
 
-        // Api
         services.AddHealthChecks();
         services.AddControllers();
 
@@ -119,11 +114,9 @@ public static class Program
         services.AddSwaggerGen();
         services.AddResponseCompression();
 
-        // Application
         services.AddScoped<IExampleService, ExampleService>();
         services.AddScoped<IProtoCacheRepository, ProtoCacheRepository>();
 
-        // OpenTelemetry
         var openTelemetryEndpoint = new Uri(configuration["opentelemetry:endpoint"]!);
         var appResourceBuilder = ResourceBuilder.CreateDefault()
             .AddService(ServiceName, autoGenerateServiceInstanceId: false, serviceInstanceId: Dns.GetHostName());
@@ -140,7 +133,7 @@ public static class Program
                 {
                     options.RecordException = true;
                 })
-                .AddSource(DiagnosticHeaders.DefaultListenerName) // Conveyo
+                .AddSource(DiagnosticHeaders.DefaultListenerName)
                 .AddRedisInstrumentation()
                 .AddOtlpExporter(configure =>
                 {

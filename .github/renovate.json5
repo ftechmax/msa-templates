@@ -1,0 +1,40 @@
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: [
+    'config:recommended',
+    'customManagers:githubActionsVersions',
+    ':semanticCommits',
+  ],
+  // Gives a bad release time to be withdrawn.
+  minimumReleaseAge: '3 days',
+  // Pull requests are disabled: an update merges when CI passes, and stays on its branch
+  // when CI fails.
+  automerge: true,
+  automergeType: 'branch',
+  prCreation: 'approval',
+  kubernetes: {
+    managerFilePatterns: ['/^k8s/.+\\.yaml$/'],
+  },
+  packageRules: [
+    {
+      description: 'Stay on the .NET 10 LTS',
+      matchPackageNames: ['dotnet-sdk', 'mcr.microsoft.com/dotnet/**', 'Microsoft.Extensions.**'],
+      allowedVersions: '<11',
+    },
+    {
+      description: 'Angular 22 needs TypeScript 6.0',
+      matchPackageNames: ['typescript'],
+      allowedVersions: '<6.1',
+    },
+    {
+      description: 'v5 is for GitVersion 7, and CI does not run the release workflow',
+      matchPackageNames: ['gittools/actions'],
+      allowedVersions: '<5',
+    },
+    {
+      description: 'Only stable nginx releases, which have an even minor version',
+      matchPackageNames: ['nginx'],
+      allowedVersions: '/^\\d+\\.\\d*[02468]\\./',
+    },
+  ],
+}

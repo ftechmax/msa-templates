@@ -34,8 +34,7 @@ public class DatabaseInitializerService(
 
                 return;
             }
-            // database that is still starting is normal during deployment, so wait for it rather
-            // than taking the pod down. Readiness stays false until this succeeds.
+            // Keep readiness false while the database is starting.
             catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
             {
                 if (stopwatch.Elapsed + delay > RetryTimeout)

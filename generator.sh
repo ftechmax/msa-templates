@@ -88,7 +88,7 @@ RABBITMQ_CLUSTER_NAMESPACE=$(echo "$RABBITMQ_HOST" | cut -d'.' -f2)
 # Resolve TEMPLATES_SOURCE and K8S_SOURCE
 # 1. Sibling checkout / extracted bundle: templates/ + k8s/ next to script.
 # 2. Auto-fetch: download msa-templates-v$GENERATOR_VERSION.zip from the
-#    matching release and extract to a tempdir.
+#    matching release (its tag has no "v") and extract to a tempdir.
 
 FETCH_TMPDIR=""
 cleanup_fetch_tmpdir() {
@@ -109,7 +109,7 @@ else
     exit 1
   fi
   ZIP_NAME="msa-templates-v$GENERATOR_VERSION.zip"
-  ZIP_URL="$RELEASE_BASE_URL/v$GENERATOR_VERSION/$ZIP_NAME"
+  ZIP_URL="$RELEASE_BASE_URL/$GENERATOR_VERSION/$ZIP_NAME"
   FETCH_TMPDIR=$(mktemp -d)
   echo "Downloading $ZIP_URL"
   curl -fsSL -o "$FETCH_TMPDIR/$ZIP_NAME" "$ZIP_URL"

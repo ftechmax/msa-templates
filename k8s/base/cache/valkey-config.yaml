@@ -5,6 +5,10 @@ metadata:
   name: applicationname-valkey-config
 data:
   valkey.conf: |
+    dir /data
+    appendonly yes
+    appendfsync everysec
+
     # Enable keyspace notifications for expired, evicted, and generic events
     # E = Keyspace events (published with __keyspace@<db>__ prefix)
     # g = Generic commands (DEL, EXPIRE, RENAME, etc.)

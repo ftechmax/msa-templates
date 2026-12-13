@@ -4,28 +4,41 @@ on:
   push:
     branches:
       - develop
+      # Renovate merges its branches once this workflow passes.
+      - 'renovate/**'
     paths:
+      - '.github/**'
       - 'templates/**'
       - 'k8s/**'
       - 'generator.sh'
       - 'generator.ps1'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   smoke-bash:
     name: Smoke test Linux
     runs-on: ubuntu-latest
+    env:
+      # renovate: datasource=github-releases depName=yannh/kubeconform
+      KUBECONFORM_VERSION: v0.8.0
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: 'lts/*'
 
@@ -44,15 +57,15 @@ jobs:
 
       - name: Placeholder check
         run: |
-          set -e
-          ! grep -r 'ApplicationName' /tmp/msa-smoke/awesome-app --exclude-dir=node_modules
-          ! grep -r 'applicationname' /tmp/msa-smoke/awesome-app --exclude-dir=node_modules
-          ! grep -r 'applicationname_snake' /tmp/msa-smoke/awesome-app --exclude-dir=node_modules
+          if grep -ri 'applicationname' /tmp/msa-smoke/awesome-app --exclude-dir=node_modules; then
+            echo '::error::Placeholder leak detected'
+            exit 1
+          fi
 
       - name: Validate k8s manifests
         run: |
           set -eo pipefail
-          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz" \
             | tar -xz -C "$RUNNER_TEMP" kubeconform
           for overlay in local development production; do
             echo "::group::$overlay"
@@ -93,15 +106,15 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: 'lts/*'
 
@@ -160,3 +173,78 @@ jobs:
         run: |
           dotnet test C:\msa-smoke\awesome-app\src\api\Awesome.App.Api.sln
           dotnet test C:\msa-smoke\awesome-app\src\worker\Awesome.App.Worker.sln
+
+  e2e:
+    name: Deploy on msa-infrastructure
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Checkout msa-infrastructure
+        uses: actions/checkout@v7
+        with:
+          repository: ftechmax/msa-infrastructure
+          path: msa-infrastructure
+
+      - name: Run generator.sh
+        run: printf '%s\n' /tmp/msa-e2e AwesomeApp '' '' '' '' '' | bash ./generator.sh
+
+      - name: Install PyYAML
+        run: sudo apt-get install -y python3-yaml
+
+      # Otherwise containers can't signal their own processes on Ubuntu, and PostgreSQL
+      # hangs. Remove once k3s ships containerd 2.3.8: https://github.com/k3s-io/k3s/issues/15079
+      - name: Work around the containerd AppArmor bug
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0
+
+      - name: Install k3s
+        working-directory: msa-infrastructure
+        run: |
+          node_ip=$(ip -4 -o route get 1.1.1.1 | grep -oP 'src \K\S+')
+          echo "NODE_IP=$node_ip" >>"$GITHUB_ENV"
+          sudo python3 .github/scripts/k3s_config.py "$node_ip"
+          curl -sfL https://get.k3s.io -o "$RUNNER_TEMP/k3s-install.sh"
+          channel=$(bash dev/k3s-channel.sh)
+          INSTALL_K3S_CHANNEL=$channel sh "$RUNNER_TEMP/k3s-install.sh"
+          timeout 180 sh -c 'until kubectl wait --for=condition=Ready node --all --timeout=60s; do sleep 2; done'
+
+      - name: Bootstrap msa-infrastructure
+        run: msa-infrastructure/dev/bootstrap.sh --kubeconfig "$KUBECONFIG"
+
+      - name: Build and push images
+        working-directory: /tmp/msa-e2e/awesome-app/src
+        run: |
+          docker build -t localhost:32000/awesome-app-worker -f worker/Awesome.App.Worker/Dockerfile .
+          docker build -t localhost:32000/awesome-app-api -f api/Awesome.App.Api/Dockerfile .
+          docker build -t localhost:32000/awesome-app-web web
+          for name in worker api web; do
+            docker push "localhost:32000/awesome-app-$name"
+          done
+
+      # local drops the security contexts, probes and resource limits; production keeps them.
+      - name: Test the local overlay
+        run: .github/scripts/e2e.sh /tmp/msa-e2e/awesome-app local "$NODE_IP"
+
+      - name: Test the production overlay
+        run: .github/scripts/e2e.sh /tmp/msa-e2e/awesome-app production "$NODE_IP"
+
+      - name: Collect diagnostics
+        if: ${{ failure() }}
+        run: |
+          out=$RUNNER_TEMP/diagnostics
+          mkdir -p "$out"
+          kubectl get pods -A -o wide | tee "$out/pods.txt" || true
+          kubectl get events -A --sort-by=.lastTimestamp | tee "$out/events.txt" || true
+          kubectl describe nodes,pods -A >"$out/describe.txt" || true
+          kubectl cluster-info dump -A --output-directory="$out/cluster" >/dev/null || true
+
+      - name: Upload diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: diagnostics
+          path: ${{ runner.temp }}/diagnostics

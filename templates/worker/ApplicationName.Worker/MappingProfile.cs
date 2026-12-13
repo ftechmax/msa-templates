@@ -20,7 +20,6 @@ public class MappingProfile : IRegister
         config.NewConfig<ExampleValueObjectEvent, ExampleValueObjectEventData>();
         config.NewConfig<ExampleRemoteCodeSet, ExampleRemoteCodeSetEvent>();
 
-        // Projections
         config.NewConfig<DocumentBase, ProjectionBase>();
         config.NewConfig<ExampleDocument, ExampleProjection>();
         config.NewConfig<ExampleValueObject, ExampleValueObjectProjection>();

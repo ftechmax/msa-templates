@@ -1,11 +1,12 @@
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: applicationname-cache
   labels:
     app: applicationname-cache
 spec:
+  serviceName: applicationname-cache
   replicas: 1
   revisionHistoryLimit: 2
   selector:
@@ -16,10 +17,13 @@ spec:
       labels:
         app: applicationname-cache
     spec:
+      securityContext:
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
       automountServiceAccountToken: false
       containers:
         - name: valkey
-          image: valkey/valkey:9.0.0-alpine
+          image: valkey/valkey:9.2.2-alpine
           command:
             - valkey-server
             - /etc/valkey/valkey.conf
@@ -53,8 +57,15 @@ spec:
               memory: 3Mi
               cpu: 5m
       volumes:
-        - name: valkey-data
-          emptyDir: {}
         - name: valkey-config
           configMap:
             name: applicationname-valkey-config
+  volumeClaimTemplates:
+    - metadata:
+        name: valkey-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi

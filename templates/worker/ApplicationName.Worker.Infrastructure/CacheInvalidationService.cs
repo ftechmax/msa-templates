@@ -5,6 +5,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 using System.Collections.Concurrent;
+using System.Text.Json;
 using System.Threading.Channels;
 
 namespace ApplicationName.Worker.Infrastructure;
@@ -18,7 +19,21 @@ public class CacheInvalidationService(
 {
     private const string ProjectionPrefix = "projections:";
 
+    private const int MaxRebuildPasses = 5;
+
+    private static readonly TimeSpan InitialRebuildRetryDelay = TimeSpan.FromSeconds(1);
+
+    private static readonly TimeSpan MaxRebuildRetryDelay = TimeSpan.FromSeconds(30);
+
     private ISubscriber _sub = null!;
+
+    // Capacity 1 coalesces reconnects: one rebuild can run while one more is pending.
+    private readonly Channel<bool> _rebuildRequests = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
+    {
+        SingleReader = true,
+        SingleWriter = false,
+        FullMode = BoundedChannelFullMode.DropWrite
+    });
 
     private readonly ConcurrentDictionary<string, byte> _queuedOrRunning = new(StringComparer.Ordinal);
 
@@ -40,14 +55,15 @@ public class CacheInvalidationService(
 
             await _sub.SubscribeAsync(RedisChannel.Literal("__keyevent@0__:del"), OnKeyEvent);
             await _sub.SubscribeAsync(RedisChannel.Literal("__keyevent@0__:expired"), OnKeyEvent);
+            connectionMultiplexer.ConnectionRestored += OnConnectionRestored;
 
             await databaseReadiness.WaitUntilReadyAsync(stoppingToken);
 
-            await InitializeProjectionsAsync(stoppingToken);
+            _rebuildRequests.Writer.TryWrite(true);
 
             logger.LogInformation("Cache invalidation service started. Listening for DEL/EXPIRED under '{Prefix}'.", ProjectionPrefix);
 
-            await ProcessQueueAsync(stoppingToken);
+            await Task.WhenAll(ProcessQueueAsync(stoppingToken), ProcessRebuildRequestsAsync(stoppingToken));
         }
         catch (OperationCanceledException)
         {
@@ -64,6 +80,16 @@ public class CacheInvalidationService(
     {
         _ = TryEnqueueKey(keyValue.ToString());
     }
+
+    internal void OnConnectionRestored(object? sender, ConnectionFailedEventArgs args)
+    {
+        if (args.ConnectionType == ConnectionType.Interactive)
+        {
+            _rebuildRequests.Writer.TryWrite(true);
+        }
+    }
+
+    internal bool IsRebuildPending => _rebuildRequests.Reader.Count > 0;
 
     internal bool TryEnqueueKey(string key)
     {
@@ -110,9 +136,40 @@ public class CacheInvalidationService(
         }
     }
 
-    private async Task InitializeProjectionsAsync(CancellationToken stoppingToken)
+    private async Task ProcessRebuildRequestsAsync(CancellationToken stoppingToken)
     {
-        logger.LogInformation("Initializing projections for all registered document types...");
+        await foreach (var _ in _rebuildRequests.Reader.ReadAllAsync(stoppingToken))
+        {
+            await RebuildUntilCompleteAsync(stoppingToken);
+        }
+    }
+
+    // Valkey may accept connections before its AOF has finished loading.
+    internal async Task RebuildUntilCompleteAsync(CancellationToken stoppingToken)
+    {
+        var delay = InitialRebuildRetryDelay;
+
+        while (true)
+        {
+            try
+            {
+                await RebuildAllProjectionsAsync(stoppingToken);
+                return;
+            }
+            catch (Exception ex)
+            {
+                stoppingToken.ThrowIfCancellationRequested();
+                logger.LogWarning(ex, "Projection rebuild failed. Retrying in {Delay}", delay);
+            }
+
+            await Task.Delay(delay, stoppingToken);
+            delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, MaxRebuildRetryDelay.Ticks));
+        }
+    }
+
+    private async Task RebuildAllProjectionsAsync(CancellationToken stoppingToken)
+    {
+        logger.LogInformation("Rebuilding projections for all registered document types...");
 
         var totalCount = 0;
 
@@ -122,7 +179,7 @@ public class CacheInvalidationService(
             totalCount += await RebuildProjectionsForDocumentTypeAsync(mapping, stoppingToken);
         }
 
-        logger.LogInformation("Initialized {Count} projections", totalCount);
+        logger.LogInformation("Rebuilt {Count} projections", totalCount);
     }
 
     private async Task<int> RebuildProjectionsForDocumentTypeAsync(CacheProjectionMapping mapping, CancellationToken stoppingToken)
@@ -131,22 +188,47 @@ public class CacheInvalidationService(
         var documentRepository = scope.ServiceProvider.GetRequiredService<IDocumentRepository>();
         var protoCacheRepository = scope.ServiceProvider.GetRequiredService<IProtoCacheRepository>();
 
-        var documents = await documentRepository.GetAllByTypeAsync(mapping.DocumentType);
+        // Re-read to catch handler updates committed during a rebuild pass.
+        var written = new Dictionary<Guid, string>();
+        var stable = false;
 
-        var count = 0;
-        foreach (var document in documents)
+        for (var pass = 0; pass < MaxRebuildPasses && !stable; pass++)
         {
-            stoppingToken.ThrowIfCancellationRequested();
+            stable = pass > 0;
 
-            var projection = mapper.Map(document, mapping.DocumentType, mapping.ProjectionType);
-            var cacheKey = $"{ProjectionPrefix}{mapping.CacheKeyPrefix}:{document.Id:N}";
+            foreach (var document in await documentRepository.GetAllByTypeAsync(mapping.DocumentType))
+            {
+                stoppingToken.ThrowIfCancellationRequested();
 
-            await protoCacheRepository.SetAsync(cacheKey, projection);
-            count++;
+                var snapshot = JsonSerializer.Serialize(document, mapping.DocumentType);
+                if (written.TryGetValue(document.Id, out var previous) && previous == snapshot)
+                {
+                    continue;
+                }
+
+                var projection = mapper.Map(document, mapping.DocumentType, mapping.ProjectionType);
+                await protoCacheRepository.SetAsync($"{ProjectionPrefix}{mapping.CacheKeyPrefix}:{document.Id:N}", projection);
+
+                written[document.Id] = snapshot;
+                stable = false;
+            }
         }
 
-        logger.LogInformation("Built {Count} for {DocumentType}", count, mapping.DocumentType.Name);
-        return count;
+        if (!stable)
+        {
+            logger.LogWarning("{DocumentType} kept changing during rebuild; relying on handler writes for the latest versions", mapping.DocumentType.Name);
+        }
+
+        // The API's DTOs are derived from projections and may predate them, so drop them last.
+        foreach (var id in written.Keys)
+        {
+            await protoCacheRepository.RemoveAsync($"{mapping.CacheKeyPrefix}:details:{id:N}");
+        }
+
+        await protoCacheRepository.RemoveAsync($"{mapping.CacheKeyPrefix}:collection");
+
+        logger.LogInformation("Built {Count} for {DocumentType}", written.Count, mapping.DocumentType.Name);
+        return written.Count;
     }
 
     private async Task RebuildSingleProjectionAsync(string cacheKey, CancellationToken stoppingToken)
@@ -209,7 +291,10 @@ public class CacheInvalidationService(
     {
         logger.LogInformation("Cache invalidation service stopping...");
 
+        connectionMultiplexer.ConnectionRestored -= OnConnectionRestored;
+
         _queue.Writer.TryComplete();
+        _rebuildRequests.Writer.TryComplete();
 
         if (_sub != null)
         {

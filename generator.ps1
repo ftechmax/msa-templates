@@ -164,7 +164,7 @@ function Process-TemplateTree {
 # Resolve $templatesSource and $k8sSource
 # 1. Sibling checkout / extracted bundle: templates/ + k8s/ next to script.
 # 2. Auto-fetch: download msa-templates-v$GeneratorVersion.zip from the
-#    matching release and extract to a tempdir.
+#    matching release (its tag has no "v") and extract to a tempdir.
 
 $fetchTempDir = $null
 try {
@@ -180,7 +180,7 @@ try {
             throw "No sibling templates/ or k8s/ found and GeneratorVersion is 'develop' (no matching release to fetch). Run from a checkout or an extracted release bundle."
         }
         $zipName = "msa-templates-v$GeneratorVersion.zip"
-        $zipUrl = "$ReleaseBaseUrl/v$GeneratorVersion/$zipName"
+        $zipUrl = "$ReleaseBaseUrl/$GeneratorVersion/$zipName"
         $fetchTempDir = Join-Path ([System.IO.Path]::GetTempPath()) ([System.Guid]::NewGuid().ToString())
         New-Item -ItemType Directory -Path $fetchTempDir | Out-Null
         $zipPath = Join-Path $fetchTempDir $zipName

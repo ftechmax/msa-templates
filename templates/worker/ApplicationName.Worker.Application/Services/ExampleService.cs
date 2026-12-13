@@ -15,9 +15,9 @@ public class ExampleService(IDocumentRepository documentRepository) : IExampleSe
 
         var (aggregate, domainEvent) = ExampleDocument.Create(command);
 
-        await documentRepository.UpsertAsync(aggregate);
+        var existing = await documentRepository.InsertIfAbsentAsync(aggregate);
 
-        return domainEvent;
+        return existing is null ? domainEvent : new ExampleCreated(existing);
     }
 
     public async Task<ExampleUpdated> HandleAsync(UpdateExampleCommand command)

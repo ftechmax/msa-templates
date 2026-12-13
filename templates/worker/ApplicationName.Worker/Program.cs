@@ -54,14 +54,11 @@ public static class Program
 
     private static void ConfigureServices(IServiceCollection services, ConfigurationManager configuration)
     {
-        // PostgreSQL
         services.AddSingleton(_ => new NpgsqlDataSourceBuilder(configuration["postgres:connection-string"]).Build());
 
-        // DB schema initialization
         services.AddSingleton<DatabaseReadiness>();
         services.AddHostedService<DatabaseInitializerService>();
 
-        // Valkey
         var redisConfiguration = ConfigurationOptions.Parse(configuration["valkey:connection-string"]!, true);
         redisConfiguration.AbortOnConnectFail = false;
         redisConfiguration.ConnectRetry = 5;
@@ -73,14 +70,12 @@ public static class Program
         var multiplexer = ConnectionMultiplexer.Connect(redisConfiguration);
         services.AddSingleton<IConnectionMultiplexer>(_ => multiplexer);
 
-        // Mapster
         services.AddMapster();
         TypeAdapterConfig.GlobalSettings.Scan(Assembly.GetExecutingAssembly());
 
-        // Conveyo
         services.AddConveyo(bus =>
         {
-            // Message type URNs. Commands/events shared with the API must use the same URN on both sides
+            // Shared message URNs must match the API mappings.
             bus.Map<CreateExampleCommand>("applicationname:CreateExampleCommand.v1");
             bus.Map<UpdateExampleCommand>("applicationname:UpdateExampleCommand.v1");
             bus.Map<SetExampleRemoteCodeCommand>("applicationname:SetExampleRemoteCodeCommand.v1");
@@ -112,20 +107,16 @@ public static class Program
             });
         });
 
-        // Worker
         services.AddHealthChecks()
             .AddCheck<DatabaseReadiness>("database-initialization", tags: ["ready"])
             .AddCheck<DatabaseHealthCheck>("database", tags: ["ready"]);
 
-        // Application
         services.AddScoped<IDocumentRepository, DocumentRepository>();
         services.AddScoped<IProtoCacheRepository, ProtoCacheRepository>();
         services.AddScoped<IExampleService, ExampleService>();
 
-        // Background Services
         services.AddHostedService<CacheInvalidationService>();
 
-        // OpenTelemetry
         var otlpEndpoint = new Uri(configuration["opentelemetry:endpoint"]!);
         var appResourceBuilder = ResourceBuilder.CreateDefault()
             .AddService(ServiceName, autoGenerateServiceInstanceId: false, serviceInstanceId: Dns.GetHostName());
@@ -133,7 +124,7 @@ public static class Program
         services.AddOpenTelemetry()
             .WithTracing(cfg => cfg
                 .SetResourceBuilder(appResourceBuilder)
-                .AddSource(DiagnosticHeaders.DefaultListenerName) // Conveyo
+                .AddSource(DiagnosticHeaders.DefaultListenerName)
                 .AddNpgsql()
                 .AddOtlpExporter(configure => configure.Endpoint = otlpEndpoint))
             .WithMetrics(cfg => cfg

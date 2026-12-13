@@ -31,7 +31,7 @@ internal class ExampleDocumentTest
 
         // Assert
         result.ShouldSatisfyAllConditions(
-            i => i.Id.ShouldNotBe(Guid.Empty),
+            i => i.Id.ShouldBe(command.CorrelationId),
             i => i.Created.ShouldSatisfyAllConditions(
                 j => j.ShouldNotBe(DateTime.MinValue),
                 j => j.ShouldBe(DateTime.UtcNow, TimeSpan.FromSeconds(1))),
@@ -59,6 +59,19 @@ internal class ExampleDocumentTest
 
         // Assert
         act.ShouldThrow<ArgumentException>().Message.ShouldStartWith($"{nameof(command)}");
+    }
+
+    [Test]
+    public void Constructor_With_Default_CorrelationId()
+    {
+        // Arrange
+        var command = _fixture.Create<CreateExampleCommand>() with { CorrelationId = Guid.Empty };
+
+        // Act
+        var act = () => new ExampleDocument(command);
+
+        // Assert
+        act.ShouldThrow<ArgumentException>().Message.ShouldMatch($".*{nameof(command.CorrelationId)}");
     }
 
     [Test]

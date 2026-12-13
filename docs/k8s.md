@@ -11,8 +11,8 @@ The generator copies this `k8s/` structure into the new service project:
 - `k8s/base/`
   - `api/`, `worker/`, and `web/` Deployments and Services
   - a liveness probe on `/healthz` for every workload; the API and worker add a startup probe for their cold start and a readiness probe on `/readyz`
-  - `cache/` resources for a per-service Valkey instance
-  - `database/` resources for a per-service PostgreSQL StatefulSet
+  - `cache/` resources for a per-service Valkey StatefulSet with AOF persistence on a PersistentVolumeClaim
+  - `database/` resources for a per-service PostgreSQL StatefulSet, with five minutes for its first start
   - `rabbitmq-user.yaml` to provision a RabbitMQ user and permissions for the service
   - `api/httproute.yaml` and `web/httproute.yaml` for Istio Gateway API routing
   - `network-policy.yaml` with a namespace-wide default-deny, and a `network-policy.yaml` per workload that opens only the traffic it needs, see [Network policies](#network-policies)
@@ -23,7 +23,7 @@ The generator copies this `k8s/` structure into the new service project:
 - `k8s/overlays/development/` and `k8s/overlays/production/`
   - keep the base manifests intact
   - expect your delivery pipeline to replace `{{REGISTRY}}` and `{{IMAGE_TAG}}`
-- every overlay sets the namespace you entered in the generator and creates it through `namespace.yaml`, except for the built-in `default`, `kube-system`, `kube-public`, and `kube-node-lease` namespaces, which already exist
+- every overlay sets the namespace you entered in the generator and creates it through `namespace.yaml`, with the labels that [allow it to reach RabbitMQ and the OpenTelemetry collector](#network-policies), except for the built-in `default`, `kube-system`, `kube-public`, and `kube-node-lease` namespaces, which already exist
 
 ## Cluster prerequisites
 
@@ -32,7 +32,7 @@ Before applying the generated manifests, make sure your cluster already provides
 - A Kubernetes cluster with `kubectl` access
 - A RabbitMQ deployment reachable from the generated namespace using the hostname you enter in the generator, for example `rabbitmq.rabbitmq-system.svc`
 - The RabbitMQ CRDs/controllers needed for `rabbitmq.com/v1beta1` `User` and `Permission` resources, or an equivalent setup that lets those resources reconcile successfully
-- Istio 1.24+ or another Gateway API implementation, with both the standard **and experimental** channel CRDs from [kubernetes-sigs/gateway-api](https://github.com/kubernetes-sigs/gateway-api) installed. The experimental channel is required for the `CORS` filter.
+- Istio 1.24+ or another Gateway API implementation, with the standard channel CRDs from [kubernetes-sigs/gateway-api](https://github.com/kubernetes-sigs/gateway-api) v1.5.0 or later installed. Older standard channels lack the `CORS` filter.
 - A `Gateway` resource that the generated `HTTPRoute`s can attach to. The generator defaults to a `Gateway` named `gateway` in namespace `istio-ingress`, matching Istio's Gateway API quick start. Override with the `Istio Gateway namespace` / `Istio Gateway name` prompts in the generator if your platform uses a different target.
 - A container registry that your cluster can pull from
 - A CNI that enforces `NetworkPolicy` resources. k3s does this out of the box; on a CNI that doesn't, the policies are accepted but have no effect.
@@ -82,7 +82,20 @@ Your ingress and DNS must expose hosts such as `awesome-app.your-domain.tld`. If
 
 Deploy each service to a dedicated namespace, which is what the generator's default namespace gives you. The default-deny applies to every pod in the target namespace, so any other workload sharing it loses all network access unless it has its own policies. Kubelet health probes keep working, because the CNI always allows traffic from a pod's own node.
 
-RabbitMQ and the OpenTelemetry collector only accept connections from namespaces on their allow-lists. With [msa-infrastructure](https://github.com/ftechmax/msa-infrastructure/), add the service's namespace to `rabbitmq/overlays/local/client-namespaces.yaml` and `opentelemetry/overlays/local/client-namespaces.yaml`.
+RabbitMQ and the OpenTelemetry collector only accept connections from namespaces the platform allows. The `local` overlays of [msa-infrastructure](https://github.com/ftechmax/msa-infrastructure/) allow namespaces with these labels, which every generated `namespace.yaml` sets:
+
+| Label                               | Allows                                             |
+| ----------------------------------- | -------------------------------------------------- |
+| `msa.ftechmax.net/amqp-client=true` | AMQP to RabbitMQ on `5672`                         |
+| `msa.ftechmax.net/otlp-client=true` | OTLP to the OpenTelemetry collector, `4317`/`4318` |
+
+The generator creates no `namespace.yaml` for a built-in namespace such as `default`, so label that one yourself:
+
+```sh
+kubectl label namespace default msa.ftechmax.net/amqp-client=true msa.ftechmax.net/otlp-client=true
+```
+
+A shared cluster may list allowed namespaces by name instead and ignore the labels. Ask for the service's namespace to be added there, both for AMQP and OTLP access and to the RabbitMQ cluster's `rabbitmq.com/topology-allowed-namespaces` annotation. Without the annotation, the service's `User` and `Permission` resources don't reconcile.
 
 The policies select pods by label: the gateway by `gateway.networking.k8s.io/gateway-name` in the gateway namespace, RabbitMQ by `app.kubernetes.io/name: rabbitmq` in the RabbitMQ namespace, and the collector by `app: otel-collector` in `observability`. Adjust them if your platform labels these differently. When a service needs a new outbound dependency, such as an external API, add an egress rule for it to the workload's `network-policy.yaml`.
 
@@ -111,6 +124,8 @@ Pgweb uses the local database secret for both PostgreSQL access and HTTP basic a
 `k8s/overlays/development` and `k8s/overlays/production` are template overlays. They still contain `{{REGISTRY}}` and `{{IMAGE_TAG}}` placeholders after generation.
 
 Render those values in CI/CD or replace them manually before applying an overlay. The placeholders make the overlays invalid as direct deployment inputs.
+
+These overlays contain no secrets, so provide the RabbitMQ and database credentials yourself. The RabbitMQ topology operator only reads secrets labelled `rabbitmq.com/topology-operator: 'true'`; without that label it rejects the service's `User`.
 
 ## Applying the manifests
 

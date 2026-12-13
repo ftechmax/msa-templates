@@ -16,13 +16,8 @@ public static class ApplicationConstants
 
     public static string ExampleProjectionByIdCacheKey(Guid id) => $"projections:{ExampleCacheKey}:{id:N}";
 
-    /// <summary>
-    /// Returns all cache key prefixes for projection types.
-    /// Add new cache key prefixes here when adding new document types.
-    /// </summary>
     public static IEnumerable<string> GetCacheKeys()
     {
         yield return ExampleCacheKey;
-        // Add more cache key prefixes here for other document types as needed
     }
 }

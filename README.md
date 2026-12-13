@@ -104,12 +104,15 @@ The generated folder has this structure:
 awesome-app
 |-- k8s
 |   |-- base
+|   |   |-- api
+|   |   |-- cache
+|   |   |-- database
+|   |   |-- web
+|   |   `-- worker
 |   `-- overlays
-|       |-- api
-|       |-- cache
-|       |-- database
-|       |-- web
-|       `-- worker
+|       |-- development
+|       |-- local
+|       `-- production
 |-- src
 |   |-- api
 |   |-- shared

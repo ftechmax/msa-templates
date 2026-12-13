@@ -1,0 +1,30 @@
+name: Renovate
+
+# Needs the secret RENOVATE_TOKEN: a fine-grained token for this repository only, with
+# read and write access to Commit statuses, Contents, Issues, Pull requests and Workflows,
+# and read access to Dependabot alerts.
+
+on:
+  schedule:
+    # Hourly during the night: one run pushes an update, a later one merges it after CI.
+    - cron: '23 1-5 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: renovate
+
+jobs:
+  renovate:
+    name: Update versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Renovate
+        uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
+        with:
+          token: ${{ secrets.RENOVATE_TOKEN }}
+        env:
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_GIT_AUTHOR: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'

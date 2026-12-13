@@ -5,11 +5,8 @@ using Npgsql;
 
 namespace ApplicationName.Worker.Infrastructure;
 
-// Converter for Expression<Func<T,bool>> to query the jsonb 'data' column
-// Current support: '==', '!=', and '&&' on string/Guid/DateTime
 internal static class JsonbPredicateTranslator
 {
-    // base document columns are also real columns for fast indexing
     private static readonly HashSet<string> Columns = new(StringComparer.Ordinal) { "Id", "Created", "Updated" };
 
     public static (string Sql, NpgsqlParameter[] Parameters) Translate<T>(Expression<Func<T, bool>> predicate)
@@ -77,21 +74,18 @@ internal static class JsonbPredicateTranslator
 
         if (IsColumn(member.Path))
         {
-            // real column
             var name = $"p{parms.Count}";
             sql.Append(equal ? $"{field} = @{name}" : $"{field} IS DISTINCT FROM @{name}");
             parms.Add(new NpgsqlParameter(name, value));
         }
         else
         {
-            // jsonb field
             var name = $"p{parms.Count}";
             sql.Append(equal ? $"{field} = @{name}" : $"{field} IS DISTINCT FROM @{name}");
             parms.Add(new NpgsqlParameter(name, ToJsonbTextValue(value)));
         }
     }
 
-    // Member/property names are CLR members of T so safe to interpolate.
     private static object? Evaluate(Expression e) =>
         e is ConstantExpression c ? c.Value : Expression.Lambda(e).Compile().DynamicInvoke();
 

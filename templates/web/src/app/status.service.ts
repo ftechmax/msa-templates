@@ -11,7 +11,6 @@ import { DomainFault } from './core/contracts';
   providedIn: 'root',
 })
 export class EventService {
-  // Example
   ExampleCreatedEvent: Subject<ExampleCreatedEvent> =
     new Subject<ExampleCreatedEvent>();
   ExampleUpdatedEvent: Subject<ExampleUpdatedEvent> =
