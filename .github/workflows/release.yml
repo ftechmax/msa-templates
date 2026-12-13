@@ -61,7 +61,8 @@ jobs:
           staging="$(mktemp -d)/msa-templates"
           mkdir -p "$staging"
           cp generator.sh generator.ps1 "$staging/"
-          cp -R templates k8s "$staging/"
+          # Only files in git, so no build output from the tests.
+          git archive HEAD templates k8s | tar -x -C "$staging"
 
           cp generator.sh generator.ps1 dist/
           (cd "$(dirname "$staging")" && zip -qr "$GITHUB_WORKSPACE/dist/msa-templates-v${semver}.zip" msa-templates)
